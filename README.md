@@ -20,7 +20,7 @@
 python maryknoll-print/scripts/run_print.py "<pdf 完整路徑>" --preset A4 --copies 4 --account Maths272
 ```
 
-v1.1.1 改善 PaperCut 選取及精確核對共享賬戶，保留 v1.1.0 本機 PDF 個人化欠交補印（`--recipients-file`、`--prepare-only`）；普通打印不變。
+v1.1.2 預設按已核實學生版原 PDF 頁數選擇 A4（1–2 頁）／Ricoh Booklet（3 頁以上），明確 `--type a4`／`--type booklet` 可覆蓋。個人化模式保留每人獨立 Booklet，欠交名單以現行原生 Google Sheets 為準；不公開任何成績簿 ID 或學生資料。保留 v1.1.1 的 PaperCut 精確帳戶核對。
 
 每次功能更新均在 [CHANGELOG.md](CHANGELOG.md) 記錄版本、變更及驗證結果。
 

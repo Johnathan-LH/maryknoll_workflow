@@ -16,7 +16,7 @@
 
 選項：
   --class    班別：1C 1D 2A 2C 2D 3C 3D（自動對應 preset／份數／共享賬戶，見 CLASSES）
-  --type     a4 | booklet（同 --class 一齊用）
+  --type     auto | a4 | booklet（同 --class 一齊用；未指定 type/preset 自動按原 PDF 頁數選擇）
   --preset   直接指定快捷設定 preset 名（覆蓋 class/type 推導）
   --copies   手動份數（覆蓋預設；0＝唔改，用 preset 自帶）
   --account  PaperCut 共享賬戶（簡寫：Maths272、CLI13、2C、1C…）
@@ -253,6 +253,26 @@ def choose_shared_account(pop, expected):
 
 # ---------- 單一 job ----------
 
+def auto_print_type(pdf):
+    """Use the verified student PDF's original logical page count, before stamping."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        raise RunError("自動頁數判斷需要 pypdf；安裝依賴或明確指定 --type a4/booklet") from None
+    try:
+        reader = PdfReader(pdf)
+        if reader.is_encrypted:
+            raise RunError("PDF 已加密；無法自動判斷頁數，未列印")
+        count = len(reader.pages)
+    except RunError:
+        raise
+    except Exception:
+        raise RunError("PDF 無法讀取；未列印") from None
+    if count < 1:
+        raise RunError("PDF 沒有頁面；未列印")
+    return "a4" if count <= 2 else "booklet"
+
+
 def resolve_spec(spec, opts):
     """由 class/type/preset/copies/account 推導最終設定。"""
     pdf = spec.get("pdf")
@@ -266,6 +286,11 @@ def resolve_spec(spec, opts):
     preset = spec.get("preset") or None
     copies = int(spec.get("copies") or 0)
     account = spec.get("account") or None
+
+    if jtype == "auto" or (cls and jtype is None and not preset):
+        if not cls or preset:
+            raise RunError("自動頁數模式必須有班別，而且不可同時指定 preset")
+        jtype = auto_print_type(pdf)
 
     if cls:
         if cls not in CLASSES:
@@ -290,7 +315,7 @@ def resolve_spec(spec, opts):
                     if preset == "A4":
                         copies = c["size"]
         else:
-            raise RunError("未知 type: %r（a4 或 booklet）" % jtype)
+            raise RunError("未知 type: %r（auto、a4 或 booklet）" % jtype)
         if not account:
             account = c["account"]
     elif jtype and not preset:
@@ -320,9 +345,13 @@ def expand_personalized(spec, opts, output_dir):
     if not manifest:
         return [spec]
     cls = str(spec.get("class") or "").upper()
-    kind = str(spec.get("type") or "a4").lower()
-    if cls not in CLASSES or kind not in ("a4", "booklet"):
-        raise RunError("個人化補印必須指定有效班別及 a4/booklet")
+    kind = str(spec.get("type") or spec.get("preset") or "auto").lower()
+    if cls not in CLASSES or kind not in ("auto", "a4", "booklet"):
+        raise RunError("個人化補印必須指定有效班別及 auto/a4/booklet")
+    if kind == "auto":
+        if spec.get("preset"):
+            raise RunError("自動頁數模式不可同時指定 preset")
+        kind = auto_print_type(spec["pdf"])
     if int(spec.get("copies") or 0) not in (0, 1):
         raise RunError("個人化文件已包含所有學生；不可指定多於1份")
     preset = "A4" if kind == "a4" else "Booklet"
@@ -510,7 +539,7 @@ def main():
     ap.add_argument("pdf", nargs="?", default=None)
     ap.add_argument("--batch", default=None, help="批次清單 JSON")
     ap.add_argument("--class", dest="cls", default=None, help="班別 1C/1D/2A/2C/2D/3C/3D")
-    ap.add_argument("--type", dest="jtype", default=None, choices=["a4", "booklet"])
+    ap.add_argument("--type", dest="jtype", default=None, choices=["auto", "a4", "booklet"], help="預設 auto（1–2 頁 A4，3 頁以上 Booklet）；可手動覆蓋")
     ap.add_argument("--preset", default=None)
     ap.add_argument("--copies", type=int, default=0)
     ap.add_argument("--account", default=None)
