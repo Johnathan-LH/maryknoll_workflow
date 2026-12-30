@@ -1,0 +1,17 @@
+# Maryknoll Workflows
+
+瑪利諾中學個人教學及行政工作流程的私人版本管理庫。
+
+## 工作流索引
+
+| 工作流 | 用途 | 入口 |
+| --- | --- | --- |
+| `maryknoll-print` | Windows 文件列印、Ricoh 預設及 PaperCut 共享賬戶 | [SKILL.md](maryknoll-print/SKILL.md) |
+
+每個工作流使用獨立資料夾，保留 `SKILL.md`、實際需要的 `scripts/` 和 `references/`，方便日後更新及回滾。
+
+## 使用方式
+
+先閱讀對應流程的 `SKILL.md`，再按當前指示和授權操作。列印流程適用於已連線的 Windows 電腦及已設定的印表機；若用戶要求停在列印介面，勿提交。實際列印前核對文件、份數、印表機及收費賬戶。
+
+本庫維持私人，避免加入學生個資、密碼、API 金鑰或實際列印文件。此處存放的是 agent 工作流，而不是 GitHub Actions 自動執行任務。
