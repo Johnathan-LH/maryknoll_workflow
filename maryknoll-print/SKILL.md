@@ -44,15 +44,32 @@ agent_created: true
 ## 一鍵模式（首選，約 30 秒一個 job）
 
 ```bash
-python scripts/run_print.py "<pdf 完整路徑>" --preset "<preset>" --copies <份數> --account <賬戶>
+# 首選：用班別簡寫，自動對應 preset／份數／賬戶
+python scripts/run_print.py "<pdf 完整路徑>" --class 2C --type booklet
+python scripts/run_print.py "<pdf 完整路徑>" --class 2C --type a4 --copies 4     # 欠交補印（指定份數）
+python scripts/run_print.py "<pdf 完整路徑>" --class 1C --type a4               # 全班 A4
+# 舊式：直接指定
+python scripts/run_print.py "<pdf>" --preset A4 --copies 1 --account Maths272
+# 批次
+python scripts/run_print.py --batch jobs.json
 ```
 
-- 會自動完成：開 PDF → Ctrl+P → Ctrl+Shift+P → 其他設定 → 快捷設定分頁 → 點 preset → 設份數 → 確定 → 列印 → PaperCut 彈窗 → 點「向共享账户收费」→ 打開下拉 → 鍵盤 Down×N+Enter 揀賬戶 → 按打印。
-- `--copies` 唔加＝用 preset 自帶份數；booklet／2A 要加（例：`--preset Booklet --copies 33 --account CLI21`）。
-- 賬戶可用簡寫：`1C`→CLI13、`1D`→CLI14、`2A`→CLI21、`3C`→CLI33、`3D`→CLI34、`2D`→Maths24、`2C`→Maths27/Maths272，或直接寫 `Maths272`、`CLI13`。
-- 會出核對截圖（預設 `%TEMP%\maryknoll-print-shots\`，可用 `--shots <dir>`）：`1_preview`、`2_ricoh`（睇 preset 反白＋份數）、`4_account`（睇賬戶名）。**完成後必須查看 `2_ricoh` 同 `4_account` 兩張圖確認無錯**；有錯即場用 `print_flow.py` 補救。
+- **班別簡寫規則**（`--class` + `--type`）：
+  - `--type a4` 唔加 `--copies` → 用該班 A4 preset（1C/1D/2C/2D/3C/3D）；2A 冇 preset → 自動用 `A4` + 份數 33。
+  - `--type a4 --copies N` → **用通用 `A4` preset + 手動份數 N**（少量 A4 必點 A4，用戶指示）。
+  - `--type booklet` 唔加 `--copies` → 2C 用 `2C BOOKLET MATH`；其他班用 `Booklet` + 份數＝該班人數。
+  - `--type booklet --copies N` → 用 `Booklet` + 份數 N。
+  - 賬戶自動跟班別（2C→`Maths27/Maths272`、2D→`Maths24`、1C→`CLI13`、1D→`CLI14`、2A→`CLI21`、3C→`CLI33`、3D→`CLI34`）；亦可 `--account` 覆蓋。
+- 會自動完成：開 PDF → Ctrl+P → Ctrl+Shift+P → 其他設定 → 快捷設定分頁 → 點 preset → 設份數 → 確定 → 列印 → PaperCut 彈窗 → 點「向共享账户收费」→ 打開下拉 → 鍵盤 Down×N+Enter 揀賬戶 → 檢查「打印」掣已啟用（淺藍底）→ 按打印。
+- **安全機制**：
+  - 開跑前檢查：若「打印任务通知」「列印喜好設定」「Google Chrome - 列印」仍開住（上一個 job 未完成）→ 即停並報錯，唔會誤用舊彈窗。
+  - 座標按視窗實際尺寸比例換算（基準 802×636／448×327／866×741），改顯示縮放都啱。
+  - 按打印前確認「打印」掣已啟用（藍色底）；未啟用＝賬戶未揀中 → 停低報錯，彈窗留畀人處理。
+- **批次**：`jobs.json` = `{"jobs":[{"pdf":"...","class":"2C","type":"a4","copies":4}, ...]}`；每個 job 可覆蓋 class/type/preset/copies/account；失敗即停；完成印 `SUMMARY n/n done`。
+- 核對截圖（預設 `%TEMP%\maryknoll-print-shots\`，自動只留最新 40 張）：`1_preview`、`2_ricoh`（preset＋份數；⚠️ 改咗份數後 preset 格可能唔再反白，要睇左邊「目前設定」同預覽圖）、`3_popup`（揀之前）、`4_account`（揀之後）。**完成後必須查看 `2_ricoh` 同 `4_account` 兩張圖確認無錯**。
+- 紀錄：每次 job 自動 append 一行 JSONL 到 `%LOCALAPPDATA%\maryknoll-print\print-log.jsonl`（時間、pdf、班別、preset、份數、賬戶、結果）；可用 `--log` 改路徑。
 - 測試／唔想真印：加 `--cancel`（揀完賬戶按「取消」）；只去到某一步：`--stop ricoh`（列印喜好設定，未按確定）或 `--stop popup`（PaperCut 彈窗，未揀賬戶）。
-- 成功輸出：`SUBMITTED account=... preset=... closed=True`。
+- 成功輸出：`RESULT {... "result": "SUBMITTED" ...}`；`CANCELLED`＝測試模式。
 - 若 `run_print.py` 中途報錯（例如等唔到視窗），用下面「逐步模式」接手；視窗可能仍開住，先睇 `wins`。
 
 ## 逐步模式（備用；run 失敗或版面有變時用）

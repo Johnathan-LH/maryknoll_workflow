@@ -1,21 +1,38 @@
 #!/usr/bin/env python3
 """run_print.py — 一鍵跑完整個瑪利諾列印流程（Chrome PDF → Ricoh 設定 → PaperCut 共享賬戶）。
 
-用法：
-  python run_print.py "<pdf 完整路徑>" --preset A4 --copies 1 --account Maths272
-  python run_print.py "<pdf>" --preset "2C BOOKLET MATH" --account "Maths27/Maths272"
-  python run_print.py "<pdf>" --preset Booklet --copies 33 --account CLI21 --cancel   # 測試：揀完賬戶按「取消」唔真印
-  python run_print.py "<pdf>" --preset A4 --stop ricoh                              # 只去到列印喜好設定揀完 preset 就停
+單一 job：
+  python run_print.py "<pdf>" --class 2C --type booklet                 # 2C 數學 booklet（自動 preset/份數/賬戶）
+  python run_print.py "<pdf>" --class 2C --type a4 --copies 4           # 2C 數學 A4 印 4 份（欠交補印）
+  python run_print.py "<pdf>" --preset A4 --copies 1 --account Maths272 # 舊式：直接指定
+  python run_print.py "<pdf>" --class 1C --type booklet --cancel        # 測試：揀完賬戶按「取消」唔真印
+  python run_print.py "<pdf>" --class 2C --type a4 --stop ricoh         # 只去到列印喜好設定（未按確定）
+  python run_print.py "<pdf>" --class 2C --type a4 --stop popup         # 只去到 PaperCut 彈窗（未揀賬戶）
+
+批次：
+  python run_print.py --batch jobs.json
+  jobs.json = {"jobs":[{"pdf":"...","class":"2C","type":"a4","copies":4}, ...]}
+  每個 job 可用 class / type / preset / copies / account 覆蓋；--cancel 會套用到所有 job（測試）。
 
 選項：
-  --preset   快捷設定 preset 名（見 PRESETS；必須提供）
-  --copies   手動設份數（唔講＝用 preset 本身份數；booklet / 2A 要講）
-  --account  PaperCut 共享賬戶（可用簡寫：Maths272、CLI13、Maths27/Maths272…）
-  --stop     ricoh = 停在列印喜好設定（未按確定）；popup = 停在 PaperCut 彈窗（未揀賬戶）；預設行到最後
-  --cancel   測試模式：揀完賬戶後按「取消」而唔係「打印」
-  --shots    截圖輸出資料夾（預設 %TEMP%\\maryknoll-print-shots）
+  --class    班別：1C 1D 2A 2C 2D 3C 3D（自動對應 preset／份數／共享賬戶，見 CLASSES）
+  --type     a4 | booklet（同 --class 一齊用）
+  --preset   直接指定快捷設定 preset 名（覆蓋 class/type 推導）
+  --copies   手動份數（覆蓋預設；0＝唔改，用 preset 自帶）
+  --account  PaperCut 共享賬戶（簡寫：Maths272、CLI13、2C、1C…）
+  --stop     ricoh | popup | end
+  --cancel   測試模式：揀完賬戶按「取消」唔按「打印」
+  --batch    批次清單 JSON
+  --shots    截圖資料夾（預設 %TEMP%\\maryknoll-print-shots；自動只保留最新 40 張）
+  --log      紀錄檔（預設 %LOCALAPPDATA%\\maryknoll-print\\print-log.jsonl）
+
+安全機制：
+  - 開跑前 preflight：若「打印任务通知」「列印喜好設定」「Google Chrome - 列印」仍開住（上一個 job 未完成）→ 即停，唔會誤用舊彈窗。
+  - 所有座標按視窗實際尺寸比例換算（基準 802×636 / 448×327 / 866×741），改縮放都啱。
+  - 按「打印」前會檢查該掣有冇啟用（藍色外框）；未啟用＝賬戶未揀中 → 停低唔亂按。
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -29,7 +46,24 @@ SYS_DIALOG = "Google Chrome - 列印"
 RICOH = "列印喜好設定"
 POPUP = "打印任务通知"
 
-# 相對「列印喜好設定」視窗左上角（802×636），2026-12-30 實測
+# 基準尺寸（1920×1080，100% 縮放時 GetWindowRect 量得）
+SYS_BASE = (866, 741)
+RICOH_BASE = (802, 636)
+POPUP_BASE = (448, 327)
+
+# 相對座標（基準尺寸）
+SYS_MORE_SETTINGS = (63, 439)
+SYS_PRINT = (536, 690)
+SYS_CANCEL = (753, 692)
+RICOH_TAB_QUICK = (55, 49)
+RICOH_SPINBOX = (272, 505)
+RICOH_OK = (565, 603)
+RICOH_CANCEL = (645, 603)
+POPUP_RADIO_SHARED = (60, 244)
+POPUP_DROPDOWN = (277, 263)
+POPUP_PRINT = (363, 305)
+POPUP_CANCEL = (416, 305)
+
 PRESETS = {
     "原廠預設值": (297, 140),
     "A4": (428, 140),
@@ -43,15 +77,17 @@ PRESETS = {
     "2D MATH 31ppl": (428, 320),
     "2C MATH 24ppl": (555, 320),
 }
-RICOH_TAB_QUICK = (55, 49)
-RICOH_SPINBOX = (272, 505)
-RICOH_OK = (565, 603)
 
-# PaperCut「打印任务通知」相對視窗左上角（448×327）
-POPUP_RADIO_SHARED = (60, 244)
-POPUP_DROPDOWN = (277, 263)
-POPUP_PRINT = (363, 305)
-POPUP_CANCEL = (416, 305)
+# 班別 → 科目／人數／preset／共享賬戶（2026-12-30 用戶確認）
+CLASSES = {
+    "1C": {"subject": "電腦 CL", "size": 31, "a4": "1C CL 31ppl", "booklet": "Booklet", "account": "CLI13"},
+    "1D": {"subject": "電腦 CL", "size": 33, "a4": "1D CL 33ppl", "booklet": "Booklet", "account": "CLI14"},
+    "2A": {"subject": "電腦 CL", "size": 33, "a4": "A4", "booklet": "Booklet", "account": "CLI21"},
+    "2C": {"subject": "數學 MATH", "size": 24, "a4": "2C MATH 24ppl", "booklet": "2C BOOKLET MATH", "account": "Maths27/Maths272"},
+    "2D": {"subject": "數學 MATH", "size": 31, "a4": "2D MATH 31ppl", "booklet": "Booklet", "account": "Maths24"},
+    "3C": {"subject": "電腦 CL", "size": 32, "a4": "3C CL 32ppl", "booklet": "Booklet", "account": "CLI33"},
+    "3D": {"subject": "電腦 CL", "size": 33, "a4": "3D CL 33ppl", "booklet": "Booklet", "account": "CLI34"},
+}
 
 ACCOUNTS = [
     "Admin-MATHS", "Admin-CLI", "Admin-EXAM", "Admin-STA-ALLT", "Admin-STEAM",
@@ -65,6 +101,12 @@ ALIASES = {
 }
 
 
+class RunError(Exception):
+    pass
+
+
+# ---------- 基礎工具 ----------
+
 def resolve_account(name):
     n = name.strip().replace("\\", "/").replace(" ", "")
     if n in ALIASES:
@@ -72,12 +114,11 @@ def resolve_account(name):
     low = {a.lower(): a for a in ACCOUNTS}
     if n.lower() in low:
         return low[n.lower()]
-    # 容許簡寫：Maths272、Maths27、CLI13
     for a in ACCOUNTS:
         tail = a.split("/")[-1].lower()
         if n.lower() == tail or n.lower() == a.lower().replace("/", ""):
             return a
-    raise SystemExit("找唔到共享賬戶: %r（可用：%s）" % (name, ", ".join(ACCOUNTS)))
+    raise RunError("找唔到共享賬戶: %r（可用：%s）" % (name, ", ".join(ACCOUNTS)))
 
 
 def wait_window(substr, timeout=10.0):
@@ -116,6 +157,18 @@ def type_digits(text):
         time.sleep(0.05)
 
 
+def at(rect, base, dxy):
+    """把基準尺寸下的相對座標換算成實際螢幕座標（按視窗實際大小比例）。"""
+    w = rect[2] - rect[0]
+    h = rect[3] - rect[1]
+    return int(round(rect[0] + dxy[0] * w / base[0])), int(round(rect[1] + dxy[1] * h / base[1]))
+
+
+def click_at(rect, base, dxy):
+    x, y = at(rect, base, dxy)
+    pf.click(x, y)
+
+
 def shot_crop(path, rect, pad=10):
     from PIL import ImageGrab
     im = ImageGrab.grab(all_screens=True)
@@ -124,49 +177,119 @@ def shot_crop(path, rect, pad=10):
     print("SHOT", path)
 
 
-def main():
-    ap = argparse.ArgumentParser(description="一鍵瑪利諾列印流程")
-    ap.add_argument("pdf")
-    ap.add_argument("--preset", required=True, help="快捷設定 preset 名，例如 A4 / Booklet / 2C BOOKLET MATH / 1C CL 31ppl")
-    ap.add_argument("--copies", type=int, default=0, help="手動份數（0＝唔改，用 preset 自帶）")
-    ap.add_argument("--account", default="", help="PaperCut 共享賬戶，例如 Maths272、CLI13、Maths27/Maths272")
-    ap.add_argument("--stop", choices=["ricoh", "popup", "end"], default="end")
-    ap.add_argument("--cancel", action="store_true", help="測試：揀完賬戶按取消")
-    ap.add_argument("--shots", default="")
-    ap.add_argument("--load-wait", type=float, default=1.8)
-    ap.add_argument("--preview-wait", type=float, default=2.6)
-    a = ap.parse_args()
+def prune_shots(shots_dir, keep=40):
+    try:
+        files = [os.path.join(shots_dir, f) for f in os.listdir(shots_dir)
+                 if f.lower().endswith(".png") and not f.startswith("_")]
+        files.sort(key=lambda p: os.path.getmtime(p), reverse=True)
+        for p in files[keep:]:
+            os.remove(p)
+    except OSError:
+        pass
 
-    if a.preset not in PRESETS:
-        raise SystemExit("未知 preset: %r（可用：%s）" % (a.preset, "、".join(PRESETS)))
-    if not os.path.exists(a.pdf):
-        raise SystemExit("檔案唔存在: %s" % a.pdf)
-    if a.stop == "end" and not a.cancel and not a.account:
-        raise SystemExit("要 --account 先可以行到最後（或加 --stop ricoh/popup）")
 
-    shots = a.shots or os.path.join(tempfile.gettempdir(), "maryknoll-print-shots")
-    os.makedirs(shots, exist_ok=True)
-    tag = time.strftime("%H%M%S")
+def print_button_enabled(pop_rect):
+    """檢查 PaperCut 彈窗「打印」掣有冇啟用：啟用時按鈕底色係淺藍 (231,241,250)，未啟用係 (242,248,252)。"""
+    from PIL import ImageGrab
+    im = ImageGrab.grab(all_screens=True).convert("RGB")
+    pts = [(338, 297), (333, 303), (341, 300), (337, 304), (336, 296), (332, 296)]
+    blue = 0
+    for dxy in pts:
+        x, y = at(pop_rect, POPUP_BASE, dxy)
+        r, g, b = im.getpixel((x, y))
+        if b - r > 14 and b > 180:
+            blue += 1
+    return blue >= 5
+
+
+# ---------- 單一 job ----------
+
+def resolve_spec(spec, opts):
+    """由 class/type/preset/copies/account 推導最終設定。"""
+    pdf = spec.get("pdf")
+    if not pdf:
+        raise RunError("job 缺少 pdf")
+    if not os.path.exists(pdf):
+        raise RunError("檔案唔存在: %s" % pdf)
+
+    cls = (spec.get("class") or "").upper() or None
+    jtype = (spec.get("type") or "").lower() or None
+    preset = spec.get("preset") or None
+    copies = int(spec.get("copies") or 0)
+    account = spec.get("account") or None
+
+    if cls:
+        if cls not in CLASSES:
+            raise RunError("未知班別: %r（可用：%s）" % (cls, "、".join(CLASSES)))
+        c = CLASSES[cls]
+        if jtype == "booklet":
+            if not preset:
+                if copies:
+                    # 指定份數（例如欠交補印）→ 用通用 Booklet + 手動份數
+                    preset = "Booklet"
+                else:
+                    preset = c["booklet"]
+                    if preset == "Booklet":
+                        copies = c["size"]
+        elif jtype in ("a4", None):
+            if not preset:
+                if copies:
+                    # 指定份數（例如欠交補印）→ 一定要點通用 A4 preset + 手動份數（用戶指示）
+                    preset = "A4"
+                else:
+                    preset = c["a4"]
+                    if preset == "A4":
+                        copies = c["size"]
+        else:
+            raise RunError("未知 type: %r（a4 或 booklet）" % jtype)
+        if not account:
+            account = c["account"]
+    elif jtype and not preset:
+        raise RunError("用 --type 就要同時俾 --class（或直接俾 --preset）")
+
+    if not preset:
+        raise RunError("要 --class/--type 或 --preset")
+    if preset not in PRESETS:
+        raise RunError("未知 preset: %r（可用：%s）" % (preset, "、".join(PRESETS)))
+
+    stop = spec.get("stop") or opts.stop
+    cancel = bool(spec.get("cancel", opts.cancel))
+    if stop == "end" and not cancel:
+        if not account:
+            raise RunError("要 --account（或 --class）先可以行到最後；或加 --stop ricoh/popup")
+        account = resolve_account(account)
+    elif account:
+        account = resolve_account(account)
+
+    return {"pdf": pdf, "preset": preset, "copies": copies, "account": account,
+            "stop": stop, "cancel": cancel, "cls": cls, "type": jtype}
+
+
+def run_job(spec, opts, shots, tag):
+    r = resolve_spec(spec, opts)
+    pdf, preset, copies, account = r["pdf"], r["preset"], r["copies"], r["account"]
+    result = {"pdf": os.path.basename(pdf), "class": r["cls"], "type": r["type"],
+              "preset": preset, "copies": copies, "account": account, "result": "?"}
 
     # 1. 開 PDF
-    subprocess.Popen([pf.CHROME, a.pdf])
-    base = os.path.basename(a.pdf)
+    subprocess.Popen([pf.CHROME, pdf])
+    base = os.path.basename(pdf)
     w = wait_window(base, 15) or wait_window(os.path.splitext(base)[0], 3)
     if not w:
-        raise SystemExit("Chrome 搵唔到已開啟的 PDF 分頁")
+        raise RunError("Chrome 搵唔到已開啟的 PDF 分頁")
     pf.focus(w["hwnd"])
-    time.sleep(a.load_wait)
+    time.sleep(opts.load_wait)
 
     # 2. Ctrl+P 預覽
     pf.send_combo("ctrl+p")
-    time.sleep(a.preview_wait)
+    time.sleep(opts.preview_wait)
     shot_crop(os.path.join(shots, "1_preview_%s.png" % tag), (0, 0, 1920, 1080), pad=0)
 
     # 3. Ctrl+Shift+P 系統對話框
     pf.send_combo("ctrl+shift+p")
     sysw = wait_window(SYS_DIALOG, 12)
     if not sysw:
-        raise SystemExit("等唔到系統列印對話框（Google Chrome - 列印）")
+        raise RunError("等唔到系統列印對話框（Google Chrome - 列印）")
     time.sleep(2.0)  # 等對話框內容（「其他設定」連結）載入完成
 
     # 4. 其他設定 → Ricoh 列印喜好設定（失敗會重試）
@@ -174,71 +297,68 @@ def main():
     for _ in range(4):
         pf.focus(sysw["hwnd"])
         time.sleep(0.4)
-        pf.click(sysw["rect"][0] + 63, sysw["rect"][1] + 439)
+        click_at(sysw["rect"], SYS_BASE, SYS_MORE_SETTINGS)
         ric = wait_window(RICOH, 3)
         if ric:
             break
     if not ric:
-        raise SystemExit("等唔到「列印喜好設定」視窗")
+        raise RunError("等唔到「列印喜好設定」視窗")
     time.sleep(0.5)
 
     # 5. 快捷設定 tab + 點 preset
     pf.focus(ric["hwnd"])
     time.sleep(0.3)
-    pf.click(ric["rect"][0] + RICOH_TAB_QUICK[0], ric["rect"][1] + RICOH_TAB_QUICK[1])
+    click_at(ric["rect"], RICOH_BASE, RICOH_TAB_QUICK)
     time.sleep(0.5)
-    px, py = PRESETS[a.preset]
-    pf.click(ric["rect"][0] + px, ric["rect"][1] + py)
+    click_at(ric["rect"], RICOH_BASE, PRESETS[preset])
     time.sleep(0.7)
 
     # 6. 份數
-    if a.copies > 0:
-        pf.click(ric["rect"][0] + RICOH_SPINBOX[0], ric["rect"][1] + RICOH_SPINBOX[1])
+    if copies > 0:
+        click_at(ric["rect"], RICOH_BASE, RICOH_SPINBOX)
         time.sleep(0.3)
         pf.send_combo("ctrl+a")
         time.sleep(0.15)
-        type_digits(str(a.copies))
+        type_digits(str(copies))
         time.sleep(0.25)
         pf.send_combo("tab")
         time.sleep(0.35)
 
     shot_crop(os.path.join(shots, "2_ricoh_%s.png" % tag), ric["rect"])
-    if a.stop == "ricoh":
-        print("STOP at 列印喜好設定（未按確定）")
-        return
+    if r["stop"] == "ricoh":
+        result["result"] = "STOPPED_AT_RICOH"
+        return result
 
     # 7. 確定
-    pf.click(ric["rect"][0] + RICOH_OK[0], ric["rect"][1] + RICOH_OK[1])
+    click_at(ric["rect"], RICOH_BASE, RICOH_OK)
     wait_gone(RICOH, 8)
     time.sleep(0.6)
 
     # 8. 系統對話框「列印」
     sysw = pf.find_window(SYS_DIALOG)
     if not sysw:
-        raise SystemExit("確定之後搵唔返系統列印對話框")
+        raise RunError("確定之後搵唔返系統列印對話框")
     pf.focus(sysw["hwnd"])
     time.sleep(0.3)
-    pf.click(sysw["rect"][0] + 536, sysw["rect"][1] + 690)
+    click_at(sysw["rect"], SYS_BASE, SYS_PRINT)
 
     # 9. PaperCut 彈窗
     pop = wait_window(POPUP, 15)
     if not pop:
-        raise SystemExit("等唔到 PaperCut「打印任务通知」彈窗")
+        raise RunError("等唔到 PaperCut「打印任务通知」彈窗")
     time.sleep(0.6)
     pf.focus(pop["hwnd"])
     time.sleep(0.4)
-
-    if a.stop == "popup":
-        shot_crop(os.path.join(shots, "3_popup_%s.png" % tag), pop["rect"])
-        print("STOP at PaperCut 彈窗（未揀賬戶）")
-        return
+    shot_crop(os.path.join(shots, "3_popup_%s.png" % tag), pop["rect"])
+    if r["stop"] == "popup":
+        result["result"] = "STOPPED_AT_POPUP"
+        return result
 
     # 10. 向共享賬戶收費 + 打開下拉 + 鍵盤揀賬戶
-    acct = resolve_account(a.account)
-    idx = ACCOUNTS.index(acct) + 1  # 第 0 項係佔位「选择收费的共享账户...」
-    pf.click(pop["rect"][0] + POPUP_RADIO_SHARED[0], pop["rect"][1] + POPUP_RADIO_SHARED[1])
+    idx = ACCOUNTS.index(account) + 1  # 第 0 項係佔位「选择收费的共享账户...」
+    click_at(pop["rect"], POPUP_BASE, POPUP_RADIO_SHARED)
     time.sleep(0.5)
-    pf.click(pop["rect"][0] + POPUP_DROPDOWN[0], pop["rect"][1] + POPUP_DROPDOWN[1])
+    click_at(pop["rect"], POPUP_BASE, POPUP_DROPDOWN)
     time.sleep(1.0)
     press(0x28, idx, 0.06)   # Down × idx
     time.sleep(0.2)
@@ -246,15 +366,99 @@ def main():
     time.sleep(0.7)
     shot_crop(os.path.join(shots, "4_account_%s.png" % tag), pop["rect"])
 
+    enabled = print_button_enabled(pop["rect"])
+    if not enabled and not r["cancel"]:
+        time.sleep(1.2)
+        enabled = print_button_enabled(pop["rect"])
+        if not enabled:
+            result["result"] = "ERROR_PRINT_BUTTON_DISABLED"
+            raise RunError("「打印」掣未啟用（可能賬戶未揀中）— 彈窗仍開住，請人手處理")
+
     # 11. 打印 / 取消
-    if a.cancel:
-        pf.click(pop["rect"][0] + POPUP_CANCEL[0], pop["rect"][1] + POPUP_CANCEL[1])
+    if r["cancel"]:
+        click_at(pop["rect"], POPUP_BASE, POPUP_CANCEL)
         ok = wait_gone(POPUP, 8)
-        print("CANCELLED (test mode) account=%s closed=%s" % (acct, ok))
+        result["result"] = "CANCELLED" if ok else "CANCEL_FAILED"
+        return result
+    click_at(pop["rect"], POPUP_BASE, POPUP_PRINT)
+    ok = wait_gone(POPUP, 10)
+    result["result"] = "SUBMITTED" if ok else "ERROR_NOT_CLOSED"
+    if not ok:
+        raise RunError("按咗打印但彈窗冇關（closed=False）")
+    return result
+
+
+def preflight():
+    for name in (POPUP, RICOH, SYS_DIALOG):
+        w = pf.find_window(name)
+        if w:
+            raise RunError("發現未關閉嘅視窗「%s」— 可能上一個 job 未完成；請先人手處理再重跑" % w["title"])
+
+
+def log_entry(path, entry):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError as e:
+        print("LOG_WARN", e)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="一鍵瑪利諾列印流程")
+    ap.add_argument("pdf", nargs="?", default=None)
+    ap.add_argument("--batch", default=None, help="批次清單 JSON")
+    ap.add_argument("--class", dest="cls", default=None, help="班別 1C/1D/2A/2C/2D/3C/3D")
+    ap.add_argument("--type", dest="jtype", default=None, choices=["a4", "booklet"])
+    ap.add_argument("--preset", default=None)
+    ap.add_argument("--copies", type=int, default=0)
+    ap.add_argument("--account", default=None)
+    ap.add_argument("--stop", choices=["ricoh", "popup", "end"], default="end")
+    ap.add_argument("--cancel", action="store_true", help="測試：揀完賬戶按取消")
+    ap.add_argument("--shots", default="")
+    ap.add_argument("--log", default="")
+    ap.add_argument("--load-wait", type=float, default=1.8)
+    ap.add_argument("--preview-wait", type=float, default=2.6)
+    opts = ap.parse_args()
+
+    shots = opts.shots or os.path.join(tempfile.gettempdir(), "maryknoll-print-shots")
+    os.makedirs(shots, exist_ok=True)
+    logp = opts.log or os.path.join(os.environ.get("LOCALAPPDATA", tempfile.gettempdir()),
+                                    "maryknoll-print", "print-log.jsonl")
+
+    if opts.batch:
+        with open(opts.batch, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+        jobs = data.get("jobs", data) if isinstance(data, dict) else data
+        defaults = {k: getattr(opts, k) for k in ("cls", "jtype", "preset", "account", "stop", "cancel")}
+        if opts.preset or opts.account or opts.copies:
+            print("WARN: --batch 模式下頂層 --preset/--copies/--account 會被忽略，請寫喺每個 job")
+        jobs = [dict(j) for j in jobs]
     else:
-        pf.click(pop["rect"][0] + POPUP_PRINT[0], pop["rect"][1] + POPUP_PRINT[1])
-        ok = wait_gone(POPUP, 10)
-        print("SUBMITTED account=%s preset=%s copies=%s closed=%s" % (acct, a.preset, a.copies or "(preset default)", ok))
+        if not opts.pdf:
+            raise SystemExit("要俾 pdf 路徑，或用 --batch jobs.json")
+        jobs = [{"pdf": opts.pdf, "class": opts.cls, "type": opts.jtype, "preset": opts.preset,
+                 "copies": opts.copies, "account": opts.account, "stop": opts.stop, "cancel": opts.cancel}]
+
+    preflight()
+
+    results = []
+    try:
+        for i, job in enumerate(jobs, 1):
+            tag = time.strftime("%H%M%S") + ("_%d" % i if len(jobs) > 1 else "")
+            print("=== JOB %d/%d: %s ===" % (i, len(jobs), os.path.basename(job.get("pdf", "?"))))
+            res = run_job(job, opts, shots, tag)
+            res["ts"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            results.append(res)
+            log_entry(logp, res)
+            print("RESULT", json.dumps(res, ensure_ascii=False))
+            if res["result"] not in ("SUBMITTED", "CANCELLED", "STOPPED_AT_RICOH", "STOPPED_AT_POPUP"):
+                raise RunError("job 結果異常: %s" % res["result"])
+            if i < len(jobs):
+                time.sleep(1.5)
+    finally:
+        prune_shots(shots)
+    print("=== SUMMARY %d/%d done ===" % (len(results), len(jobs)))
 
 
 if __name__ == "__main__":
@@ -262,6 +466,9 @@ if __name__ == "__main__":
         main()
     except SystemExit:
         raise
+    except RunError as e:
+        print("ERROR:", e, file=sys.stderr)
+        sys.exit(2)
     except Exception as e:  # noqa: BLE001
         print("ERROR:", type(e).__name__, e, file=sys.stderr)
         sys.exit(1)
