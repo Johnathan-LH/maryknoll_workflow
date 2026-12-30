@@ -1,0 +1,71 @@
+---
+name: maryknoll-print
+description: 瑪利諾中學教師的影印／列印工作流（Windows 桌面自動化）。當用戶說「印／打印／列印」G:\我的雲端硬碟\!Maryknoll 內 MATH（數學）或 ICT 的檔案，或說「印 booklet」、要 A4 少量列印、要查某班要印幾份、要揀 PaperCut 共享賬戶時使用。流程：Chrome 開 PDF → Ctrl+P → Ctrl+Shift+P → 系統列印對話框「其他設定」→ Ricoh「列印喜好設定」快捷設定揀 preset 及份數 → 確定 → 列印 → PaperCut「打印任务通知」揀「向共享账户收费」+ 對應共享賬戶 → 列印。
+agent_created: true
+---
+
+# 瑪利諾中學列印工作流
+
+## 鐵律（每次都必須遵守）
+
+- **不要移動、改名或刪除任何檔案**（用戶會對同一份檔案打印很多次，`!exe` 內的檔案要保留）。
+- 固定用 mono 印表機：`Ricoh_Printer_Mono`（系統對話框顯示 `printserver\Ricoh_Printer_Mono`）。唔好用 Color。
+- 到達 Ricoh「列印喜好設定」後，**一定要在「快捷設定」分頁點一個 preset**，唔可以乜都唔點：
+  - 只印少量 A4 → 點 `A4`。
+  - 班別 A4 → 點該班 preset。
+  - Booklet → 2C 用 `2C BOOKLET MATH`；其他班用 `Booklet`。
+- 最後 PaperCut 彈窗必須揀 **「向共享账户收费」**，再揀正確共享賬戶；**絕不可用「向我的个人账户收费」**。
+- 用戶叫「打印」＝ 完成整個流程（包括 PaperCut 揀賬戶後按「列印」）。只有用戶明確話「停在……」「畀我睇先」才中途停低。
+- 每個 dialog 動作前後用截圖核對；唔肯定就停低問用戶，唔好亂按。
+
+## 班別對照表（2026-12-30 用戶確認）
+
+| 班 | 科目 | 人數 | Ricoh 快捷設定 preset | PaperCut 共享賬戶 |
+|---|---|---|---|---|
+| 1C | 電腦 CL | 31 | `1C CL 31ppl` | `CLI13` |
+| 1D | 電腦 CL | 33 | `1D CL 33ppl` | `CLI14` |
+| 2A | 電腦 CL | 33 | **無 preset** → `A4`／`Booklet` + 手動設份數 33 | `CLI21` |
+| 2C | 數學 MATH | 24 | `2C MATH 24ppl`；booklet → `2C BOOKLET MATH` | `Maths27/Maths272` |
+| 2D | 數學 MATH | 31 | `2D MATH 31ppl` | `Maths24` |
+| 3C | 電腦 CL | 32 | `3C CL 32ppl` | `CLI33` |
+| 3D | 電腦 CL | 33 | `3D CL 33ppl` | `CLI34` |
+
+- 7 班共 217 人。電腦 CL：1C、1D、2A、3C、3D；數學 MATH：2C、2D（**2A 是電腦，不是數學**）。
+- 通用 preset：`原廠預設值`、`A4`、`Booklet`、`A5 必做`。
+- 全年級賬戶：`CLI15`（中一）、`CLI25`（中二）、`CLI35`（中三）、`Maths25`（整個中二）。完整賬戶清單見 `references/tables.md`。
+- 份數：A4 班別 preset 已包該班人數（揀完要核對份數＝人數，唔啱就手動改）；booklet 份數＝該班人數。
+
+## 檔案位置
+
+- 數學：`G:\我的雲端硬碟\!Maryknoll\MATH\`（待印檔案多在 `MATH\!exe\`；PDF、doc 等）
+- ICT：`G:\我的雲端硬碟\!Maryknoll\ICT\`（按 F1/F2/F3 等分資料夾）
+- 用戶講「數學 ex1.1」→ 在 `MATH\!exe\` 找檔名含 `Ex1.1` 的 PDF（例：`Ex1.1 (8, 10, 12, 19, 21).pdf`）。
+
+## 標準流程
+
+1. **開檔**：`python scripts/print_flow.py open "<pdf 完整路徑>"`（用 Chrome 開；會開新分頁）。等 3–4 秒，截圖確認 PDF 載入。
+2. **列印預覽**：`python scripts/print_flow.py key ctrl+p`，等 2–3 秒，截圖確認目的地係 `Ricoh_Printer_Mono`。
+3. **系統列印對話框**：`python scripts/print_flow.py key ctrl+shift+p`，等 2–3 秒，應出現 `Google Chrome - 列印` 視窗（class `ApplicationFrameWindow`），印表機 `Ricoh_Printer_Mono`。
+4. **開 Ricoh 設定頁**：`python scripts/print_flow.py clickwin "Google Chrome - 列印" 63 439`（即「其他設定」連結）。等 1–2 秒，出現 `列印喜好設定` 視窗（802×636）。
+5. **揀 preset**：在 `列印喜好設定` 視窗按 `references/ui-map.md` 的座標點擊目標 preset（預設打開就是「快捷設定」分頁）。截圖確認左邊「目前設定」及反白正確。
+6. **設份數**（如需要）：在「份數」輸入框改成班人數（booklet 或 2A）。截圖確認。
+7. **確定**：`列印喜好設定` 按「確定」→ 返回系統對話框。
+8. **列印**：系統對話框按「列印」。
+9. **PaperCut 彈窗**：等 2–4 秒，出現 `打印任务通知`（`pc-client.exe`）。確認文件名、打印機、頁數。
+10. **揀共享賬戶**：確保選中「向共享账户收费」→ 打開「账户」下拉 → 捲動／點選對應賬戶 → 截圖確認賬戶名顯示正確 → 按「列印」（揀咗賬戶後才會啟用）。完成後彈窗消失，工作進入佇列。
+
+細節座標、視窗標題、下拉清單順序、常見陷阱：見 `references/ui-map.md`。
+完整賬戶／preset 資料：見 `references/tables.md`。
+
+## 批次打印
+
+- 逐個檔案重複上面 1–10 步（每個 PDF 一個 job、一個 PaperCut 彈窗）。
+- 每個 job 的 preset／份數／賬戶按該檔所屬班別決定；唔清楚就問。
+- 完成後回報每個檔案的：班別、preset、份數、共享賬戶、頁數（彈窗顯示）。
+
+## 常見出錯
+
+- WorkBuddy 視窗每次 tool call 會搶前台：腳本會先 `SetForegroundWindow` 再操作；若焦點唔啱，重新執行該步。
+- Chrome 列印預覽係同一個 Chrome 視窗內；`Ctrl+Shift+P` 彈出的系統對話框才是獨立視窗 `Google Chrome - 列印`。
+- `列印喜好設定` 關閉／確定後，系統對話框仍在；唔好重複按 `Ctrl+Shift+P`。
+- 見 `列印喜好設定` 出現「登錄目前設定…」灰掉（preset 已改）係正常。
