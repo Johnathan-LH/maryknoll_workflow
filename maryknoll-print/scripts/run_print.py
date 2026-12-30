@@ -42,6 +42,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import print_flow as pf  # noqa: E402
+import papercut_account as account_check  # noqa: E402
 
 SYS_DIALOG = "Google Chrome - 列印"
 RICOH = "列印喜好設定"
@@ -189,18 +190,65 @@ def prune_shots(shots_dir, keep=40):
         pass
 
 
-def print_button_enabled(pop_rect):
-    """檢查 PaperCut 彈窗「打印」掣有冇啟用：啟用時按鈕底色係淺藍 (231,241,250)，未啟用係 (242,248,252)。"""
+def capture_popup(rect):
     from PIL import ImageGrab
-    im = ImageGrab.grab(all_screens=True).convert("RGB")
-    pts = [(338, 297), (333, 303), (341, 300), (337, 304), (336, 296), (332, 296)]
-    blue = 0
-    for dxy in pts:
-        x, y = at(pop_rect, POPUP_BASE, dxy)
-        r, g, b = im.getpixel((x, y))
-        if b - r > 14 and b > 180:
-            blue += 1
-    return blue >= 5
+    return ImageGrab.grab(all_screens=True).convert("RGB").crop(rect)
+
+
+def choose_shared_account(pop, expected):
+    """Use the remembered visible account when known; otherwise reset to Home.
+    Verify the exact selected label and shared-account radio before allowing a click.
+    """
+    def same_job():
+        w = pf.find_window(POPUP)
+        if not w or w["hwnd"] != pop["hwnd"]:
+            raise RunError("原 PaperCut 工作已不存在；不重新提交")
+        return w
+
+    w = same_job()
+    pf.focus(w["hwnd"])
+    click_at(w["rect"], POPUP_BASE, POPUP_RADIO_SHARED)
+    time.sleep(0.25)
+    image = capture_popup(w["rect"])
+    if not account_check.shared_selected(image):
+        raise RunError("未能核實共享賬戶模式；不打印")
+    current = account_check.cached_account(image, account_check.read_cache(), ACCOUNTS)
+
+    def navigate(from_account):
+        w = same_job()
+        action, count = account_check.navigation(from_account, expected, ACCOUNTS)
+        if action == "delta" and count == 0:
+            return
+        pf.focus(w["hwnd"])
+        click_at(w["rect"], POPUP_BASE, POPUP_DROPDOWN)
+        time.sleep(0.3)
+        if action == "home":
+            press(0x24, 1, 0.06)  # Home resets the last-used selected item.
+        if count:
+            press(0x28 if count > 0 else 0x26, abs(count), 0.035)
+        press(0x0D, 1, 0.08)
+        time.sleep(0.25)
+
+    navigate(current)
+    image = capture_popup(same_job()["rect"])
+    actual = account_check.recognize_account(image, ACCOUNTS)
+    # Retry at most once, only from an independently recognized wrong account.
+    if actual and actual != expected:
+        navigate(actual)
+        image = capture_popup(same_job()["rect"])
+        actual = account_check.recognize_account(image, ACCOUNTS)
+    if actual != expected:
+        raise RunError("未能核實預期共享賬戶 %s；不打印，保留現有彈窗" % expected)
+    if not account_check.shared_selected(image):
+        raise RunError("核對時共享賬戶未選中；不打印")
+    if not account_check.enabled_outline(image):
+        time.sleep(0.25)
+        image = capture_popup(same_job()["rect"])
+        if (not account_check.enabled_outline(image) or
+                not account_check.shared_selected(image) or
+                account_check.recognize_account(image, ACCOUNTS) != expected):
+            raise RunError("打印按鈕未啟用或賬戶狀態改變；不打印")
+    return same_job()
 
 
 # ---------- 單一 job ----------
@@ -423,25 +471,9 @@ def run_job(spec, opts, shots, tag):
         result["result"] = "STOPPED_AT_POPUP"
         return result
 
-    # 10. 向共享賬戶收費 + 打開下拉 + 鍵盤揀賬戶
-    idx = ACCOUNTS.index(account) + 1  # 第 0 項係佔位「选择收费的共享账户...」
-    click_at(pop["rect"], POPUP_BASE, POPUP_RADIO_SHARED)
-    time.sleep(0.5)
-    click_at(pop["rect"], POPUP_BASE, POPUP_DROPDOWN)
-    time.sleep(1.0)
-    press(0x28, idx, 0.06)   # Down × idx
-    time.sleep(0.2)
-    press(0x0D, 1)           # Enter
-    time.sleep(0.7)
+    # 10. 快速選取及核實共享賬戶；避免記住上一次選項造成錯誤。
+    pop = choose_shared_account(pop, account)
     shot_crop(os.path.join(shots, "4_account_%s.png" % tag), pop["rect"], pad=0 if personal else 10)
-
-    enabled = print_button_enabled(pop["rect"])
-    if not enabled and not r["cancel"]:
-        time.sleep(1.2)
-        enabled = print_button_enabled(pop["rect"])
-        if not enabled:
-            result["result"] = "ERROR_PRINT_BUTTON_DISABLED"
-            raise RunError("「打印」掣未啟用（可能賬戶未揀中）— 彈窗仍開住，請人手處理")
 
     # 11. 打印 / 取消
     if r["cancel"]:

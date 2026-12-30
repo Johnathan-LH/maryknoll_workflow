@@ -60,11 +60,11 @@ python scripts/run_print.py --batch jobs.json
   - `--type booklet` 唔加 `--copies` → 2C 用 `2C BOOKLET MATH`；其他班用 `Booklet` + 份數＝該班人數。
   - `--type booklet --copies N` → 用 `Booklet` + 份數 N。
   - 賬戶自動跟班別（2C→`Maths27/Maths272`、2D→`Maths24`、1C→`CLI13`、1D→`CLI14`、2A→`CLI21`、3C→`CLI33`、3D→`CLI34`）；亦可 `--account` 覆蓋。
-- 會自動完成：開 PDF → Ctrl+P → Ctrl+Shift+P → 其他設定 → 快捷設定分頁 → 點 preset → 設份數 → 確定 → 列印 → PaperCut 彈窗 → 點「向共享账户收费」→ 打開下拉 → 鍵盤 Down×N+Enter 揀賬戶 → 檢查「打印」掣已啟用（淺藍底）→ 按打印。
+- 會自動完成：開 PDF → Ctrl+P → Ctrl+Shift+P → 其他設定 → 快捷設定分頁 → 點 preset → 設份數 → 確定 → 列印 → PaperCut 彈窗 → 點「向共享账户收费」→ 快速辨認已選共享賬戶；若已知，按差值 Up/Down；未知則 Home 歸位再定位 → 核實實際賬戶、共享模式及「打印」掣藍色外框→ 按打印。
 - **安全機制**：
   - 開跑前檢查：若「打印任务通知」「列印喜好設定」「Google Chrome - 列印」仍開住（上一個 job 未完成）→ 即停並報錯，唔會誤用舊彈窗。
   - 座標按視窗實際尺寸比例換算（基準 802×636／448×327／866×741），改顯示縮放都啱。
-  - 按打印前確認「打印」掣已啟用（藍色底）；未啟用＝賬戶未揀中 → 停低報錯，彈窗留畀人處理。
+  - 按打印前確認實際賬戶和班別一致、共享模式選中、打印掣藍色外框啟用。任何一項未能核實即停低報錯，保留原彈窗，不重新提交。
 - **批次**：`jobs.json` = `{"jobs":[{"pdf":"...","class":"2C","type":"a4","copies":4}, ...]}`；每個 job 可覆蓋 class/type/preset/copies/account；失敗即停；完成印 `SUMMARY n/n done`。
 - 核對截圖（預設 `%TEMP%\maryknoll-print-shots\`，自動只留最新 40 張）：`1_preview`、`2_ricoh`（preset＋份數；⚠️ 改咗份數後 preset 格可能唔再反白，要睇左邊「目前設定」同預覽圖）、`3_popup`（揀之前）、`4_account`（揀之後）。**完成後必須查看 `2_ricoh` 同 `4_account` 兩張圖確認無錯**。
 - 紀錄：每次 job 自動 append 一行 JSONL 到 `%LOCALAPPDATA%\maryknoll-print\print-log.jsonl`（時間、pdf、班別、preset、份數、賬戶、結果）；可用 `--log` 改路徑。
@@ -72,6 +72,13 @@ python scripts/run_print.py --batch jobs.json
 - 成功輸出：`RESULT {... "result": "SUBMITTED" ...}`；`CANCELLED`＝測試模式。
 - 若 `run_print.py` 中途報錯（例如等唔到視窗），用下面「逐步模式」接手；視窗可能仍開住，先睇 `wins`。
 
+
+
+## PaperCut 快速選賬戶及防誤收費（v1.1.1）
+
+- PaperCut 可能保留上次選項，不能假設每次都在清單第一項。新腳本先用本機 account label 指紋判斷目前賬戶：若已正確，不打開下拉；若認得另一已選賬戶，用相對 Up/Down 次數；認不得就 Home 歸位再按清單索引。
+- 提交前只裁切賬戶文字，用本機指紋匹配；未見過的賬戶以 Windows 離線 OCR 精確匹配（不作模糊猜測）。確認所得賬戶必須與預期完全一致，且選中了共享 radio、按鈕啟用；如辨認到不同賬戶，只從該已核實位置修正一次；未能核實就停止，不按打印。指紋快取只保存雜湊及已核實共享賬戶代碼於本機 `%LOCALAPPDATA%\maryknoll-print\account-fingerprints.json`，不包含學生資料、不上 GitHub。
+- 若首次 OCR 辨認不到而停低，檢查當前 PaperCut 彈窗、選擇正確賬戶，核對文件頁數後完成現有工作，不能直接重跑造成雙重打印。不要為了加速停用精確賬戶核對。首次使用有現場打印驗證需求時，依照使用者指示驗證；今次升級只做離線測試。
 
 ## 個人化欠交補印（v1.1.0，2026-12-30）
 

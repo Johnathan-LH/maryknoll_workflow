@@ -20,7 +20,7 @@
 python maryknoll-print/scripts/run_print.py "<pdf 完整路徑>" --preset A4 --copies 4 --account Maths272
 ```
 
-v1.1.0 支援本機 PDF 個人化欠交補印（`--recipients-file`、`--prepare-only`）；普通打印不變。
+v1.1.1 改善 PaperCut 選取及精確核對共享賬戶，保留 v1.1.0 本機 PDF 個人化欠交補印（`--recipients-file`、`--prepare-only`）；普通打印不變。
 
 每次功能更新均在 [CHANGELOG.md](CHANGELOG.md) 記錄版本、變更及驗證結果。
 
