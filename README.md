@@ -22,4 +22,6 @@ python maryknoll-print/scripts/run_print.py "<pdf 完整路徑>" --preset A4 --c
 
 詳細參數（`--cancel` 測試、`--stop ricoh|popup`、`--shots`）見 `maryknoll-print/SKILL.md`。
 
-本庫維持私人，避免加入學生個資、密碼、API 金鑰或實際列印文件。此處存放的是 agent 工作流，而不是 GitHub Actions 自動執行任務。
+本庫為公開分享版本，方便同事參考及自行調整。內容包含本校（瑪利諾中學）的印表機名稱、Ricoh 快捷設定名稱、PaperCut 共享賬戶代碼及班別人數等校內資訊；請勿加入學生個資、密碼、API 金鑰或實際列印文件。此處存放的是 agent 工作流，而不是 GitHub Actions 自動執行任務。
+
+不同電腦的路徑、印表機及賬戶可能不同，使用前請先核對 `references/tables.md` 及 `references/ui-map.md`，按自己環境調整。
