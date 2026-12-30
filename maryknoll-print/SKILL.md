@@ -41,11 +41,25 @@ agent_created: true
 - ICT：`G:\我的雲端硬碟\!Maryknoll\ICT\`（按 F1/F2/F3 等分資料夾）
 - 用戶講「數學 ex1.1」→ 在 `MATH\!exe\` 找檔名含 `Ex1.1` 的 PDF（例：`Ex1.1 (8, 10, 12, 19, 21).pdf`）。
 
-## 標準流程
+## 一鍵模式（首選，約 30 秒一個 job）
+
+```bash
+python scripts/run_print.py "<pdf 完整路徑>" --preset "<preset>" --copies <份數> --account <賬戶>
+```
+
+- 會自動完成：開 PDF → Ctrl+P → Ctrl+Shift+P → 其他設定 → 快捷設定分頁 → 點 preset → 設份數 → 確定 → 列印 → PaperCut 彈窗 → 點「向共享账户收费」→ 打開下拉 → 鍵盤 Down×N+Enter 揀賬戶 → 按打印。
+- `--copies` 唔加＝用 preset 自帶份數；booklet／2A 要加（例：`--preset Booklet --copies 33 --account CLI21`）。
+- 賬戶可用簡寫：`1C`→CLI13、`1D`→CLI14、`2A`→CLI21、`3C`→CLI33、`3D`→CLI34、`2D`→Maths24、`2C`→Maths27/Maths272，或直接寫 `Maths272`、`CLI13`。
+- 會出核對截圖（預設 `%TEMP%\maryknoll-print-shots\`，可用 `--shots <dir>`）：`1_preview`、`2_ricoh`（睇 preset 反白＋份數）、`4_account`（睇賬戶名）。**完成後必須查看 `2_ricoh` 同 `4_account` 兩張圖確認無錯**；有錯即場用 `print_flow.py` 補救。
+- 測試／唔想真印：加 `--cancel`（揀完賬戶按「取消」）；只去到某一步：`--stop ricoh`（列印喜好設定，未按確定）或 `--stop popup`（PaperCut 彈窗，未揀賬戶）。
+- 成功輸出：`SUBMITTED account=... preset=... closed=True`。
+- 若 `run_print.py` 中途報錯（例如等唔到視窗），用下面「逐步模式」接手；視窗可能仍開住，先睇 `wins`。
+
+## 逐步模式（備用；run 失敗或版面有變時用）
 
 1. **開檔**：`python scripts/print_flow.py open "<pdf 完整路徑>"`（用 Chrome 開；會開新分頁）。等 3–4 秒，截圖確認 PDF 載入。
 2. **列印預覽**：`python scripts/print_flow.py key ctrl+p`，等 2–3 秒，截圖確認目的地係 `Ricoh_Printer_Mono`。
-3. **系統列印對話框**：`python scripts/print_flow.py key ctrl+shift+p`，等 2–3 秒，應出現 `Google Chrome - 列印` 視窗（class `ApplicationFrameWindow`），印表機 `Ricoh_Printer_Mono`。
+3. **系統列印對話框**：`python scripts/print_flow.py key ctrl+shift+p`，等 2–3 秒，應出現 `Google Chrome - 列印` 視窗（class `ApplicationFrameWindow`），印表機 `Ricoh_Printer_Mono`。⚠️ 視窗出現後要再等約 2 秒先好點「其他設定」（內容未載入完點咗會無反應）。
 4. **開 Ricoh 設定頁**：`python scripts/print_flow.py clickwin "Google Chrome - 列印" 63 439`（即「其他設定」連結）。等 1–2 秒，出現 `列印喜好設定` 視窗（802×636）。
 5. **揀 preset**：在 `列印喜好設定` 視窗按 `references/ui-map.md` 的座標點擊目標 preset（預設打開就是「快捷設定」分頁）。截圖確認左邊「目前設定」及反白正確。
 6. **設份數**（如需要）：在「份數」輸入框改成班人數（booklet 或 2A）。截圖確認。
