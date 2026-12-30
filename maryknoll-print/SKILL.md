@@ -72,6 +72,36 @@ python scripts/run_print.py --batch jobs.json
 - 成功輸出：`RESULT {... "result": "SUBMITTED" ...}`；`CANCELLED`＝測試模式。
 - 若 `run_print.py` 中途報錯（例如等唔到視窗），用下面「逐步模式」接手；視窗可能仍開住，先睇 `wins`。
 
+
+## 個人化欠交補印（v1.1.0，2026-12-30）
+
+當用戶要求欠交補印並印出班別、學號和姓名，必須先從本機現行 Mark Book 唯讀核實同一班、同一作業的真正欠交者（0 分算已評分；未上課、未布置、待確認、退學者不印）。以班別＋學號核對，名單使用本機私有暫存 JSON，**不要將學生姓名、學號、名單、個人化 PDF 或含學生資料的截圖加入此公開 repo**。現行名單與文件匹配由 agent 依最新情況核實；下列固定全班 preset 的人數只是預設參考，不是欠交人數。
+
+本機 JSON 格式（僅虛構例子；實際名單只存在本機暫存）：
+
+```json
+{"recipients":[{"class":"2C","number":901,"name":"測試甲"},{"class":"2C","number":902,"name":"測試乙"}]}
+```
+
+```bash
+# 先生成供本機核對，不啟動 Chrome 或打印機（指定未存在的新輸出資料夾）
+python scripts/run_print.py "<學生版PDF>" --class 2C --type a4 --recipients-file "<本機暫存名單.json>" --sides simplex --prepare-only "<新本機輸出資料夾>"
+# 已確認 A4 preset 為單面，正式補印
+python scripts/run_print.py "<學生版PDF>" --class 2C --type a4 --recipients-file "<本機暫存名單.json>" --sides simplex
+# 不確定單雙面用預設 duplex；奇數頁只在不同學生之間加空白頁以免共用一張紙
+python scripts/run_print.py "<學生版PDF>" --class 2C --type a4 --recipients-file "<本機暫存名單.json>"
+# booklet 每位學生一個獨立 job，不能合併成一冊
+python scripts/run_print.py "<學生版PDF>" --class 2C --type booklet --recipients-file "<本機暫存名單.json>"
+```
+
+- 依照 `--type` 自動用通用 A4 / Booklet、對應班別共享賬戶；**每個產生的 PDF 強制只印 1 份**，不要加原先欠交人數的 `--copies N`（N>1 會拒絕）。A4 合併所有學生；booklet 每人一冊，故逐 job 處理 PaperCut。
+- 每頁嵌入可選取的班別、學號、姓名文字；使用本機可嵌入的繁體中文字型，缺字／PDF 加密／重複學號／班別錯誤即停止。原教材不修改。若有確認可容納整段文字的原姓名空白欄，可指定 `--stamp-box X Y W H`（頁面可見區左上角原點，pt）；腳本只在實際渲染空白且文字放得下時使用，否則選上方空白位置或留出38pt標頭，原內容等比縮放、不遮題。
+- 批次 JSON 的 job 可有 `recipients_file`（絕對本機路徑）、`sides`、`stamp_box`、`font`；未指定 recipients_file 的普通列印工作流程不變。可用 `--font` 選本機可嵌入 TrueType 字型。
+- 個人化模式不儲存含姓名的全頁預覽截圖；只保存 Ricoh/PaperCut 對話框的精確裁切，勿將截圖或實際 PDF 上傳。列印紀錄只含一般檔名、班別、賬戶、份數及人數，沒有名字和學號。成功提交／取消後嘗試關閉該唯一暫存 PDF 分頁並清理自己產生的 PDF；停止在中途或錯誤時檔案可能保留在本機，先處理原工作不要重印。Agent 完成後亦須清理自己建立的本機暫存名單（絕不可刪除原 Excel 或原 PDF）。
+- `--prepare-only` 產物留於指定本機新資料夾；只在合適私有環境檢閱，完成後清理。依賴 `pypdf`、`reportlab`、`pypdfium2`、`Pillow`，需有可嵌入中文字型。未具依賴時依 requirements-personalize.txt 安裝後再執行。
+- 離線測試：在 scripts 資料夾執行 `python -m unittest discover -v`。測試只使用虛構姓名，不會打印。實體 Ricoh / PaperCut 運作仍要在第一次真實列印時核對。
+
+
 ## 逐步模式（備用；run 失敗或版面有變時用）
 
 1. **開檔**：`python scripts/print_flow.py open "<pdf 完整路徑>"`（用 Chrome 開；會開新分頁）。等 3–4 秒，截圖確認 PDF 載入。

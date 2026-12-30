@@ -34,6 +34,7 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -265,11 +266,78 @@ def resolve_spec(spec, opts):
             "stop": stop, "cancel": cancel, "cls": cls, "type": jtype}
 
 
+def expand_personalized(spec, opts, output_dir):
+    """Prepare all recipient pages before any print dialog opens."""
+    manifest = spec.get("recipients_file")
+    if not manifest:
+        return [spec]
+    cls = str(spec.get("class") or "").upper()
+    kind = str(spec.get("type") or "a4").lower()
+    if cls not in CLASSES or kind not in ("a4", "booklet"):
+        raise RunError("個人化補印必須指定有效班別及 a4/booklet")
+    if int(spec.get("copies") or 0) not in (0, 1):
+        raise RunError("個人化文件已包含所有學生；不可指定多於1份")
+    preset = "A4" if kind == "a4" else "Booklet"
+    if spec.get("preset") not in (None, "", preset):
+        raise RunError("個人化補印使用通用 A4 或 Booklet preset")
+    account = CLASSES[cls]["account"]
+    if spec.get("account") and resolve_account(spec["account"]) != account:
+        raise RunError("個人化補印的共享賬戶與班別不同")
+    # Force verified class account and exactly one copy per generated file.
+    from personalize_pdf import load_recipients, build_jobs, PersonalizeError
+    try:
+        people = load_recipients(manifest, cls)
+        files = build_jobs(spec["pdf"], people, output_dir, kind,
+                           spec.get("sides") or "duplex", spec.get("font"),
+                           spec.get("stamp_box"))
+    except PersonalizeError as exc:
+        raise RunError(str(exc)) from None
+    out = []
+    for path in files:
+        item = dict(spec, pdf=str(path), preset=preset, copies=1, account=account,
+                    **{"class": cls, "type": kind})
+        # Do not carry the roster path or personal labels into job logs.
+        item.pop("recipients_file", None)
+        item["_personalized"] = True
+        item["_recipient_count"] = len(people) if kind == "a4" else 1
+        out.append(item)
+    return out
+
+
+def cleanup_personalized(job):
+    """Only close/delete a generated local PDF once the job was submitted/cancelled."""
+    if not job.get("_personalized"):
+        return
+    path = Path(job["pdf"])
+    # The file title has a random token, so never close an unrelated user tab.
+    w = pf.find_window(path.name) or pf.find_window(path.stem)
+    if w:
+        try:
+            pf.focus(w["hwnd"])
+            if pf.u.GetForegroundWindow() == w["hwnd"]:
+                pf.send_combo("ctrl+w")
+                wait_gone(path.stem, 3)
+        except Exception:
+            print("CLEANUP_WARN: 個人化分頁未能自動關閉")
+    try:
+        path.unlink()
+    except OSError:
+        print("CLEANUP_WARN: 本機個人化臨時檔需手動清理")
+    try:
+        path.parent.rmdir()
+        path.parent.parent.rmdir()
+    except OSError:
+        pass
+
+
 def run_job(spec, opts, shots, tag):
     r = resolve_spec(spec, opts)
     pdf, preset, copies, account = r["pdf"], r["preset"], r["copies"], r["account"]
-    result = {"pdf": os.path.basename(pdf), "class": r["cls"], "type": r["type"],
+    personal = bool(spec.get("_personalized"))
+    result = {"pdf": "personalized.pdf" if personal else os.path.basename(pdf), "class": r["cls"], "type": r["type"],
               "preset": preset, "copies": copies, "account": account, "result": "?"}
+    if personal:
+        result["recipient_count"] = spec["_recipient_count"]
 
     # 1. 開 PDF
     subprocess.Popen([pf.CHROME, pdf])
@@ -283,7 +351,8 @@ def run_job(spec, opts, shots, tag):
     # 2. Ctrl+P 預覽
     pf.send_combo("ctrl+p")
     time.sleep(opts.preview_wait)
-    shot_crop(os.path.join(shots, "1_preview_%s.png" % tag), (0, 0, 1920, 1080), pad=0)
+    if not personal:
+        shot_crop(os.path.join(shots, "1_preview_%s.png" % tag), (0, 0, 1920, 1080), pad=0)
 
     # 3. Ctrl+Shift+P 系統對話框
     pf.send_combo("ctrl+shift+p")
@@ -324,7 +393,7 @@ def run_job(spec, opts, shots, tag):
         pf.send_combo("tab")
         time.sleep(0.35)
 
-    shot_crop(os.path.join(shots, "2_ricoh_%s.png" % tag), ric["rect"])
+    shot_crop(os.path.join(shots, "2_ricoh_%s.png" % tag), ric["rect"], pad=0 if personal else 10)
     if r["stop"] == "ricoh":
         result["result"] = "STOPPED_AT_RICOH"
         return result
@@ -349,7 +418,7 @@ def run_job(spec, opts, shots, tag):
     time.sleep(0.6)
     pf.focus(pop["hwnd"])
     time.sleep(0.4)
-    shot_crop(os.path.join(shots, "3_popup_%s.png" % tag), pop["rect"])
+    shot_crop(os.path.join(shots, "3_popup_%s.png" % tag), pop["rect"], pad=0 if personal else 10)
     if r["stop"] == "popup":
         result["result"] = "STOPPED_AT_POPUP"
         return result
@@ -364,7 +433,7 @@ def run_job(spec, opts, shots, tag):
     time.sleep(0.2)
     press(0x0D, 1)           # Enter
     time.sleep(0.7)
-    shot_crop(os.path.join(shots, "4_account_%s.png" % tag), pop["rect"])
+    shot_crop(os.path.join(shots, "4_account_%s.png" % tag), pop["rect"], pad=0 if personal else 10)
 
     enabled = print_button_enabled(pop["rect"])
     if not enabled and not r["cancel"]:
@@ -413,6 +482,11 @@ def main():
     ap.add_argument("--preset", default=None)
     ap.add_argument("--copies", type=int, default=0)
     ap.add_argument("--account", default=None)
+    ap.add_argument("--recipients-file", default=None, help="本機 UTF-8 欠交名單 JSON（個人化補印）")
+    ap.add_argument("--sides", choices=["simplex", "duplex"], default="duplex", help="A4 分頁方式；未確認單面時用 duplex")
+    ap.add_argument("--font", default=None, help="可嵌入的中文字型路徑（選填）")
+    ap.add_argument("--stamp-box", nargs=4, type=float, default=None, metavar=("X", "Y", "W", "H"), help="已核實空白姓名欄，頁面左上原點，pt")
+    ap.add_argument("--prepare-only", default=None, metavar="NEW_DIR", help="只生成個人化 PDF 到新資料夾，不啟動任何列印")
     ap.add_argument("--stop", choices=["ricoh", "popup", "end"], default="end")
     ap.add_argument("--cancel", action="store_true", help="測試：揀完賬戶按取消")
     ap.add_argument("--shots", default="")
@@ -427,6 +501,8 @@ def main():
                                     "maryknoll-print", "print-log.jsonl")
 
     if opts.batch:
+        if opts.recipients_file:
+            raise RunError("批次模式的 recipients_file 必須逐個 job 指定")
         with open(opts.batch, "r", encoding="utf-8-sig") as f:
             data = json.load(f)
         jobs = data.get("jobs", data) if isinstance(data, dict) else data
@@ -438,7 +514,35 @@ def main():
         if not opts.pdf:
             raise SystemExit("要俾 pdf 路徑，或用 --batch jobs.json")
         jobs = [{"pdf": opts.pdf, "class": opts.cls, "type": opts.jtype, "preset": opts.preset,
-                 "copies": opts.copies, "account": opts.account, "stop": opts.stop, "cancel": opts.cancel}]
+                 "copies": opts.copies, "account": opts.account, "stop": opts.stop, "cancel": opts.cancel,
+                 "recipients_file": opts.recipients_file, "sides": opts.sides,
+                 "font": opts.font, "stamp_box": opts.stamp_box}]
+
+    has_personal = any(job.get("recipients_file") for job in jobs)
+    if opts.prepare_only and (not jobs or not all(job.get("recipients_file") for job in jobs)):
+        raise RunError("--prepare-only 需要每個 job 都有 recipients_file")
+    if has_personal:
+        if opts.prepare_only:
+            root = Path(opts.prepare_only)
+            try:
+                root.mkdir(parents=True, exist_ok=False)
+            except OSError:
+                raise RunError("--prepare-only 必須指定未存在的新資料夾") from None
+        else:
+            root = Path(tempfile.mkdtemp(prefix="maryknoll-personalized-"))
+        expanded = []
+        try:
+            for i, job in enumerate(jobs, 1):
+                expanded.extend(expand_personalized(job, opts, root / ("job-%03d" % i)))
+        except Exception:
+            print("PREPARE_FAILED: 未提交任何列印；檢查本機臨時資料夾")
+            raise
+        jobs = expanded
+        if opts.prepare_only:
+            print("PREPARED", len(jobs), "job(s); no printer opened:", str(root))
+            return
+        if len(jobs) > 1 and any((j.get("stop") or opts.stop) != "end" for j in jobs):
+            raise RunError("多份個人化工作不可停在中途；請使用 --prepare-only 或 --cancel")
 
     preflight()
 
@@ -452,12 +556,16 @@ def main():
             results.append(res)
             log_entry(logp, res)
             print("RESULT", json.dumps(res, ensure_ascii=False))
+            if res["result"] in ("SUBMITTED", "CANCELLED"):
+                cleanup_personalized(job)
             if res["result"] not in ("SUBMITTED", "CANCELLED", "STOPPED_AT_RICOH", "STOPPED_AT_POPUP"):
                 raise RunError("job 結果異常: %s" % res["result"])
             if i < len(jobs):
                 time.sleep(1.5)
     finally:
         prune_shots(shots)
+    if has_personal and root.exists():
+        print("NOTICE: 未完成或停在中途的個人化檔案只在本機暫存，完成後請清理。")
     print("=== SUMMARY %d/%d done ===" % (len(results), len(jobs)))
 
 

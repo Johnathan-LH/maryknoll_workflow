@@ -1,0 +1,9 @@
+# Do not commit actual printed PDFs, local student rosters or generated jobs.
+*.pdf
+*recipients*.json
+*roster*.json
+jobs.json
+*.jsonl
+__pycache__/
+*.pyc
+personalized-output/
